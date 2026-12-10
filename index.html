@@ -37,4 +37,299 @@ function closeModal(){document.getElementById('modal').className='modal'}
 function go(n){page=n;render();window.scrollTo(0,0)}
 function applyFilters(){page=1;render()}
 window.onload=function(){startApp()}
-</script></body></html>
+/* === PLAN DE RUTA === */
+var _planUser=null,_planItems=[],_planOrig=null,_planTab='mio';
+
+function planDistKm(a1,o1,a2,o2){
+  var R=6371,dLa=(a2-a1)*Math.PI/180,dLo=(o2-o1)*Math.PI/180;
+  var x=Math.sin(dLa/2)*Math.sin(dLa/2)+Math.cos(a1*Math.PI/180)*Math.cos(a2*Math.PI/180)*Math.sin(dLo/2)*Math.sin(dLo/2);
+  return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
+}
+
+function inPlan(id){return _planItems.some(function(x){return x.id===id})}
+
+function _planKey(){return 'despacho_plan_'+(_planUser?_planUser.id:'local')}
+
+function _saveLocalPlan(){
+  try{localStorage.setItem(_planKey(),JSON.stringify(_planItems))}catch(e){}
+}
+
+async function _syncPlan(){
+  _saveLocalPlan();
+  _updatePlanFab();
+  if(!_planUser)return;
+  try{
+    await sb.from('planes_ruta').upsert({
+      user_id:_planUser.id,
+      usuario:_planUser.usuario,
+      nombre:_planUser.nombre,
+      items:_planItems,
+      updated_at:new Date().toISOString()
+    },{onConflict:'user_id'});
+  }catch(e){}
+}
+
+async function initPlan(){
+  _injectPlanUI();
+  try{
+    var u=await sb.auth.getUser();
+    if(!u.data||!u.data.user)return;
+    var uid=u.data.user.id;
+    var pf=await sb.from('perfiles').select('id,usuario,nombre,rol').eq('id',uid).maybeSingle();
+    _planUser=pf.data||{id:uid,usuario:u.data.user.email,nombre:u.data.user.email,rol:'despachador'};
+    var local=[];
+    try{local=JSON.parse(localStorage.getItem(_planKey())||'[]')}catch(e){}
+    var r=await sb.from('planes_ruta').select('items').eq('user_id',uid).maybeSingle();
+    if(r.data&&Array.isArray(r.data.items)&&r.data.items.length){
+      _planItems=r.data.items;
+      _saveLocalPlan();
+    }else if(local.length){
+      _planItems=local;
+      _syncPlan();
+    }
+    var isAdmin=(_planUser.rol==='admin'||_planUser.rol==='administrador'||_planUser.usuario==='analista');
+    var tb=document.getElementById('planAdminTab');
+    if(tb)tb.style.display=isAdmin?'inline-block':'none';
+    _updatePlanFab();
+    render();
+  }catch(e){}
+}
+
+function togglePlan(id){
+  var idx=_planItems.findIndex(function(x){return x.id===id});
+  if(idx>=0){
+    _planItems.splice(idx,1);
+    toast('Quitado del plan');
+  }else{
+    _planItems.push({id:id,entregado:false});
+    toast('Agregado al plan');
+  }
+  _syncPlan();
+  render();
+  if(document.getElementById('planModal').className.indexOf('open')>=0)renderPlanModal();
+}
+
+function toggleEntregado(id){
+  var it=_planItems.find(function(x){return x.id===id});
+  if(!it)return;
+  it.entregado=!it.entregado;
+  _syncPlan();
+  renderPlanModal();
+}
+
+function movePlan(idx,dir){
+  var ni=idx+dir;
+  if(ni<0||ni>=_planItems.length)return;
+  var tmp=_planItems[idx];
+  _planItems[idx]=_planItems[ni];
+  _planItems[ni]=tmp;
+  _syncPlan();
+  renderPlanModal();
+}
+
+function clearPlan(){
+  if(!_planItems.length)return;
+  if(!confirm('¿Limpiar todo tu plan de ruta actual?'))return;
+  _planItems=[];
+  _planOrig=null;
+  _syncPlan();
+  render();
+  renderPlanModal();
+  toast('Plan limpiado');
+}
+
+function optimizePlanFromGPS(){
+  if(!_planItems.length){toast('Agrega clientes primero');return}
+  if(!navigator.geolocation){toast('Tu dispositivo no soporta GPS');return}
+  var st=document.getElementById('planStatus');
+  if(st)st.textContent='Obteniendo tu ubicación actual...';
+  navigator.geolocation.getCurrentPosition(function(pos){
+    _planOrig={lat:pos.coords.latitude,lng:pos.coords.longitude};
+    _runOptimize(_planOrig.lat,_planOrig.lng);
+    if(st)st.textContent='Ordenado desde tu ubicación actual (precisión ~'+Math.round(pos.coords.accuracy)+' m)';
+  },function(err){
+    if(st)st.textContent='No se pudo obtener GPS: '+err.message;
+    toast('Activa el GPS para ordenar desde tu ubicación');
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+}
+
+function _runOptimize(oLat,oLng){
+  var conGps=[],sinGps=[],entregados=[];
+  _planItems.forEach(function(it){
+    if(it.entregado){entregados.push(it);return}
+    var c=find(it.id);
+    if(c&&c.status==='valida'&&c.lat!=null&&c.lng!=null)conGps.push({it:it,lat:c.lat,lng:c.lng});
+    else sinGps.push(it);
+  });
+  var ord=[],rem=conGps.slice(),curLat=oLat,curLng=oLng;
+  while(rem.length){
+    var bestI=0,bestD=1e9;
+    for(var i=0;i<rem.length;i++){
+      var d=planDistKm(curLat,curLng,rem[i].lat,rem[i].lng);
+      if(d<bestD){bestD=d;bestI=i}
+    }
+    var pick=rem.splice(bestI,1)[0];
+    ord.push(pick);
+    curLat=pick.lat;curLng=pick.lng;
+  }
+  var improved=true,tries=0;
+  while(improved&&tries<30){
+    improved=false;tries++;
+    for(var a=0;a<ord.length-1;a++){
+      for(var b=a+1;b<ord.length;b++){
+        var pLat=a===0?oLat:ord[a-1].lat,pLng=a===0?oLng:ord[a-1].lng;
+        var nLat=b+1<ord.length?ord[b+1].lat:null,nLng=b+1<ord.length?ord[b+1].lng:null;
+        var dOld=planDistKm(pLat,pLng,ord[a].lat,ord[a].lng)+(nLat!=null?planDistKm(ord[b].lat,ord[b].lng,nLat,nLng):0);
+        var dNew=planDistKm(pLat,pLng,ord[b].lat,ord[b].lng)+(nLat!=null?planDistKm(ord[a].lat,ord[a].lng,nLat,nLng):0);
+        if(dNew+0.01<dOld){
+          var seg=ord.slice(a,b+1).reverse();
+          Array.prototype.splice.apply(ord,[a,b-a+1].concat(seg));
+          improved=true;
+        }
+      }
+    }
+  }
+  _planItems=ord.map(function(x){return x.it}).concat(sinGps).concat(entregados);
+  _syncPlan();
+  renderPlanModal();
+  toast('Ruta ordenada');
+}
+
+function openMapsMulti(){
+  var pts=[];
+  _planItems.forEach(function(it){
+    if(it.entregado)return;
+    var c=find(it.id);
+    if(c&&c.status==='valida'&&c.lat!=null&&c.lng!=null)pts.push(c.lat+','+c.lng);
+  });
+  if(!pts.length){toast('No hay paradas pendientes con GPS');return}
+  var slice=pts.slice(0,9);
+  var dest=slice.pop();
+  var url='https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+encodeURIComponent(dest);
+  if(_planOrig)url+='&origin='+encodeURIComponent(_planOrig.lat+','+_planOrig.lng);
+  if(slice.length)url+='&waypoints='+encodeURIComponent(slice.join('|'));
+  window.open(url,'_blank');
+}
+
+function _updatePlanFab(){
+  var b=document.getElementById('planFab');
+  if(!b)return;
+  var pend=_planItems.filter(function(x){return !x.entregado}).length;
+  b.textContent='Mi Plan ('+pend+'/'+_planItems.length+')';
+}
+
+async function openPlanModal(){
+  if(!_planUser)await initPlan();
+  document.getElementById('planModal').className='modal open';
+  switchPlanTab(_planTab);
+}
+
+function closePlanModal(){document.getElementById('planModal').className='modal'}
+
+function switchPlanTab(t){
+  _planTab=t;
+  document.getElementById('planMyTab').style.opacity=(t==='mio'?'1':'0.6');
+  document.getElementById('planAdminTab').style.opacity=(t==='choferes'?'1':'0.6');
+  if(t==='mio')renderPlanModal();
+  else renderChoferesPlans();
+}
+
+function renderPlanModal(){
+  var el=document.getElementById('planBody');
+  if(!_planItems.length){
+    el.innerHTML='<p style="padding:12px 0">No tienes clientes en tu plan todavía. Pulsa <b>+ Plan</b> en cualquier cliente de la lista.</p>';
+    return;
+  }
+  var h='<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">'
+    +'<button class="btn primary" onclick="optimizePlanFromGPS()">Ordenar desde mi ubicación</button>'
+    +'<button class="btn go" onclick="openMapsMulti()">Abrir ruta en Maps</button>'
+    +'<button class="btn" onclick="clearPlan()">Limpiar plan</button>'
+    +'</div><p id="planStatus" style="font-size:12px;color:#555;margin:4px 0 10px"></p>';
+  var prevLat=_planOrig?_planOrig.lat:null,prevLng=_planOrig?_planOrig.lng:null;
+  var totalKm=0,num=0,sinGpsShown=false;
+  _planItems.forEach(function(it,idx){
+    var c=find(it.id)||{id:it.id,name:'Cliente #'+it.id,ruta:'',status:'sin_gps'};
+    var hasGps=(c.status==='valida'&&c.lat!=null&&c.lng!=null);
+    if(!hasGps&&!it.entregado&&!sinGpsShown){
+      sinGpsShown=true;
+      h+='<div style="margin:12px 0 6px;font-weight:bold;color:#b45309">Sin GPS (ubicar manual)</div>';
+    }
+    var kmTxt='';
+    if(hasGps&&!it.entregado){
+      num++;
+      if(prevLat!=null){
+        var dk=planDistKm(prevLat,prevLng,c.lat,c.lng);
+        totalKm+=dk;
+        kmTxt=' · ~'+(dk<1?Math.round(dk*1000)+' m':dk.toFixed(1)+' km');
+      }
+      prevLat=c.lat;prevLng=c.lng;
+    }
+    h+='<div class="item" style="'+(it.entregado?'opacity:0.55;text-decoration:line-through;':'')+'border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin-bottom:8px">'
+      +'<div><strong>'+(hasGps&&!it.entregado?'#'+num+' ':'')+esc(c.name)+'</strong> <span style="font-size:12px;color:#666">ID '+c.id+(c.ruta?' · '+esc(c.ruta):'')+kmTxt+'</span></div>'
+      +'<div class="actions" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">'
+      +(hasGps?'<a class="btn go" target="_blank" rel="noopener" href="'+goUrl(c)+'">Ir</a>':'<button class="btn orange" onclick="closePlanModal();openModal('+c.id+')">Corregir GPS</button>')
+      +'<button class="btn '+(it.entregado?'':'green')+'" onclick="toggleEntregado('+c.id+')">'+(it.entregado?'Desmarcar':'Entregado ✓')+'</button>'
+      +'<button class="btn" onclick="movePlan('+idx+',-1)">↑</button>'
+      +'<button class="btn" onclick="movePlan('+idx+',1)">↓</button>'
+      +'<button class="btn" onclick="togglePlan('+c.id+')">✕</button>'
+      +'</div></div>';
+  });
+  if(totalKm>0)h+='<p style="font-weight:bold;margin-top:8px">Distancia estimada (con GPS): ~'+totalKm.toFixed(1)+' km</p>';
+  el.innerHTML=h;
+}
+
+async function renderChoferesPlans(){
+  var el=document.getElementById('planBody');
+  el.innerHTML='<p>Cargando planes de choferes...</p>';
+  var r=await sb.from('planes_ruta').select('*').order('updated_at',{ascending:false});
+  if(r.error){el.innerHTML='<p>Error: '+esc(r.error.message)+'</p>';return}
+  if(!r.data||!r.data.length){el.innerHTML='<p>Ningún chofer ha armado un plan todavía.</p>';return}
+  var h='<div style="margin-bottom:8px"><button class="btn primary" onclick="renderChoferesPlans()">Actualizar</button></div>';
+  r.data.forEach(function(p){
+    var arr=Array.isArray(p.items)?p.items:[];
+    var done=arr.filter(function(x){return x.entregado}).length;
+    h+='<div style="border:1px solid #d1d5db;border-radius:8px;padding:10px;margin-bottom:10px">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center"><strong>'+esc(p.nombre||p.usuario)+'</strong>'
+      +'<span style="font-size:12px;color:#047857;font-weight:bold">'+done+' / '+arr.length+' entregados</span></div>'
+      +'<div style="font-size:11px;color:#666;margin-bottom:6px">Actualizado: '+new Date(p.updated_at).toLocaleString()+'</div>';
+    if(!arr.length){h+='<div style="font-size:12px;color:#888">Sin paradas activas</div>'}
+    else{
+      arr.forEach(function(it,i){
+        var c=find(it.id)||{id:it.id,name:'Cliente #'+it.id};
+        h+='<div style="font-size:13px;padding:2px 0;'+(it.entregado?'color:#047857;text-decoration:line-through':'')+'">'
+          +(it.entregado?'✓ ':'#'+(i+1)+' ')+esc(c.name)+' <span style="color:#888">(ID '+c.id+')</span></div>';
+      });
+    }
+    h+='</div>';
+  });
+  el.innerHTML=h;
+}
+
+function _injectPlanUI(){
+  if(document.getElementById('planFab'))return;
+  var fab=document.createElement('button');
+  fab.id='planFab';
+  fab.className='btn primary';
+  fab.style.cssText='position:fixed;bottom:16px;right:16px;z-index:900;padding:12px 16px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,0.25);font-weight:bold';
+  fab.textContent='Mi Plan (0/0)';
+  fab.onclick=openPlanModal;
+  document.body.appendChild(fab);
+
+  var m=document.createElement('div');
+  m.id='planModal';
+  m.className='modal';
+  m.innerHTML='<div class="box" style="max-width:600px;width:94%;max-height:86vh;overflow-y:auto">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">'
+    +'<h3 style="margin:0">Plan de Ruta</h3>'
+    +'<button class="btn" onclick="closePlanModal()">Cerrar</button>'
+    +'</div>'
+    +'<div style="display:flex;gap:6px;margin-bottom:10px">'
+    +'<button id="planMyTab" class="btn primary" onclick="switchPlanTab(\'mio\')">Mi Plan</button>'
+    +'<button id="planAdminTab" class="btn orange" style="display:none" onclick="switchPlanTab(\'choferes\')">Planes de Choferes</button>'
+    +'</div>'
+    +'<div id="planBody"></div>'
+    +'</div>';
+  document.body.appendChild(m);
+}
+
+setTimeout(initPlan,1500);</script></body></html>
