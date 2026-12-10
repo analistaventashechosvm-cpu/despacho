@@ -10,7 +10,7 @@ function mapsUrl(c){return c.lat==null?'':'https://www.google.com/maps/search/?a
 function goUrl(c){return c.lat==null?'':'https://www.google.com/maps/dir/?api=1&destination='+f7(c.lat)+','+f7(c.lng)+'&travelmode=driving'}
 function embedUrl(c){return 'https://maps.google.com/maps?q='+f7(c.lat)+','+f7(c.lng)+'&z=17&output=embed'}
 function waPhone(t){var p=String(t||'').replace(/\D/g,'');if(p.indexOf('58')===0)return p;return '58'+p.replace(/^0/,'')}
-function waLink(c){return 'https://wa.me/'+waPhone(c.tel)+'?text='+encodeURIComponent('Ubicación de '+c.name+': '+mapsUrl(c))}
+function waLink(c){return 'https://wa.me/?text='+encodeURIComponent('Ubicación de '+c.name+': '+mapsUrl(c))}
 function dist(a,b,c,d){var R=6371000,t=Math.PI/180,x=Math.sin((c-a)*t/2),y=Math.sin((d-b)*t/2);var h=x*x+Math.cos(a*t)*Math.cos(c*t)*y*y;return Math.round(R*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h)))}
 function toast(m){var t=document.getElementById('toast');t.textContent=m;t.className='toast show';setTimeout(function(){t.className='toast'},2800)}
 async function doLogin(e){e.preventDefault();var u=document.getElementById('lu').value.trim().toLowerCase().replace(/\s+/g,''),p=document.getElementById('lp').value,er=document.getElementById('loginErr'),b=document.getElementById('lbtn');er.textContent='';if(!u||!p){er.textContent='Escribe usuario y contraseña';return false}b.disabled=true;b.textContent='Entrando...';var r=await sb.auth.signInWithPassword({email:u+DOM,password:p});b.disabled=false;b.textContent='Entrar';if(r.error){er.textContent='Usuario o contraseña incorrectos';return false}await startApp();return false}
