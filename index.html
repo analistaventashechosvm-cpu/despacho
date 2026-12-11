@@ -353,6 +353,8 @@ function _injectPlanUI(){
 
 setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=document.getElementById(id);if(el){el.readOnly=false;el.removeAttribute('readonly');el.placeholder=id==='newLat'?'Ej: 10.4806':'Ej: -66.9036'}});</script><<script>
 (function(){
+  <script>
+(function(){
   if(document.getElementById('scanGuideBtn'))return;
   var btn=document.createElement('button');
   btn.id='scanGuideBtn';
@@ -366,16 +368,16 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
   modal.style.cssText='display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:16px';
   modal.innerHTML='<div style="background:#fff;border-radius:12px;max-width:520px;width:100%;max-height:88vh;overflow:auto;padding:18px;font-family:sans-serif">'
     +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
-    +'<h3 style="margin:0;font-size:17px">Escanear Guía de Carga</h3>'
+    +'<h3 style="margin:0;font-size:17px">Escanear Guía de Carga (IA)</h3>'
     +'<button id="scanClose" style="border:none;background:#e5e7eb;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700">✕</button>'
     +'</div>'
     +'<input id="scanInput" type="file" accept="image/*" capture="environment" style="width:100%;margin-bottom:10px">'
-    +'<div id="scanStatus" style="font-size:13px;color:#374151;margin-bottom:10px">Toma una foto nítida y con buena luz de la guía impresa.</div>'
-    +'<div id="scanResults" style="max-height:260px;overflow:auto;margin-bottom:12px"></div>'
+    +'<div id="scanStatus" style="font-size:13px;color:#374151;margin-bottom:10px">Toma una foto de la guía impresa o súbela desde tu galería.</div>'
+    +'<div id="scanResults" style="max-height:280px;overflow:auto;margin-bottom:12px"></div>'
     +'<div id="scanActions" style="display:none;gap:8px;justify-content:flex-end">'
     +'<button id="scanAddBtn" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer;width:100%">Agregar seleccionados a Mi Plan</button>'
     +'</div>'
-    +'<details id="scanRawWrap" style="display:none;margin-top:10px;font-size:12px;color:#6b7280"><summary style="cursor:pointer">Ver texto leído</summary><pre id="scanRaw" style="white-space:pre-wrap;background:#f3f4f6;padding:8px;border-radius:6px;max-height:140px;overflow:auto"></pre></details>'
+    +'<details id="scanRawWrap" style="display:none;margin-top:10px;font-size:12px;color:#6b7280"><summary style="cursor:pointer">Ver detalle leído por IA</summary><pre id="scanRaw" style="white-space:pre-wrap;background:#f3f4f6;padding:8px;border-radius:6px;max-height:140px;overflow:auto"></pre></details>'
     +'</div>';
   document.body.appendChild(modal);
 
@@ -388,17 +390,28 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
     document.getElementById('scanResults').innerHTML='';
     document.getElementById('scanActions').style.display='none';
     document.getElementById('scanRawWrap').style.display='none';
-    document.getElementById('scanStatus').textContent='Toma una foto nítida y con buena luz de la guía impresa.';
+    document.getElementById('scanStatus').textContent='Toma una foto de la guía impresa o súbela desde tu galería.';
   }
 
-  function loadTesseract(){
-    return new Promise(function(res,rej){
-      if(window.Tesseract)return res(window.Tesseract);
-      var s=document.createElement('script');
-      s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-      s.onload=function(){res(window.Tesseract)};
-      s.onerror=rej;
-      document.head.appendChild(s);
+  function compressImage(file){
+    return new Promise(function(resolve,reject){
+      var reader=new FileReader();
+      reader.onerror=reject;
+      reader.onload=function(ev){
+        var img=new Image();
+        img.onerror=reject;
+        img.onload=function(){
+          var maxW=1600,w=img.width,h=img.height;
+          if(w>maxW){h=Math.round(h*(maxW/w));w=maxW}
+          var cv=document.createElement('canvas');
+          cv.width=w;cv.height=h;
+          cv.getContext('2d').drawImage(img,0,0,w,h);
+          var dataUrl=cv.toDataURL('image/jpeg',0.82);
+          resolve(dataUrl.split(',')[1]);
+        };
+        img.src=ev.target.result;
+      };
+      reader.readAsDataURL(file);
     });
   }
 
@@ -410,6 +423,28 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
     return [];
   }
 
+  function matchByName(nombre,clients){
+    var target=normTxt(nombre);
+    if(target.length<5)return null;
+    for(var i=0;i<clients.length;i++){
+      var cn=normTxt(clients[i].name);
+      if(cn===target||cn.indexOf(target)!==-1||target.indexOf(cn)!==-1){
+        if(Math.min(cn.length,target.length)>=6)return clients[i];
+      }
+    }
+    var words=target.split(' ').filter(function(w){return w.length>=3&&w!=='CA'&&w!=='SA'&&w!=='DEL'&&w!=='LOS'&&w!=='LAS'});
+    if(words.length<2)return null;
+    var best=null,bestScore=0;
+    clients.forEach(function(c){
+      var cn=normTxt(c.name);
+      var hits=0;
+      words.forEach(function(w){if(cn.indexOf(w)!==-1)hits++});
+      var score=hits/words.length;
+      if(score>=0.7&&score>bestScore){bestScore=score;best=c}
+    });
+    return best;
+  }
+
   document.getElementById('scanInput').onchange=async function(e){
     var file=e.target.files&&e.target.files[0];
     if(!file)return;
@@ -417,18 +452,23 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
     var resEl=document.getElementById('scanResults');
     var actEl=document.getElementById('scanActions');
     resEl.innerHTML='';actEl.style.display='none';
-    st.textContent='Cargando motor de lectura (primera vez tarda unos segundos)...';
+    st.textContent='Procesando foto con IA...';
     try{
-      var T=await loadTesseract();
-      var out=await T.recognize(file,'spa',{
-        logger:function(m){
-          if(m.status==='recognizing text'){
-            st.textContent='Leyendo guía... '+Math.round((m.progress||0)*100)+'%';
-          }
-        }
+      var b64=await compressImage(file);
+      var resp=await sb.functions.invoke('leer-guia',{
+        body:{imageBase64:b64,mimeType:'image/jpeg'}
       });
-      var text=(out&&out.data&&out.data.text)||'';
-      document.getElementById('scanRaw').textContent=text;
+      if(resp.error){
+        st.textContent='Error de función: '+(resp.error.message||resp.error);
+        return;
+      }
+      var data=resp.data||{};
+      if(data.error){
+        st.textContent='Error IA: '+data.error;
+        return;
+      }
+      var items=Array.isArray(data.items)?data.items:[];
+      document.getElementById('scanRaw').textContent=JSON.stringify(items,null,2);
       document.getElementById('scanRawWrap').style.display='block';
 
       var clients=getClients();
@@ -438,38 +478,33 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
         if(nr.length>=7)rifMap[nr]=c;
       });
 
-      var found={};
-      var rifMatches=text.toUpperCase().match(/[JVEGP]\s*[-.]?\s*\d{6,10}\s*[-.]?\s*\d?/g)||[];
-      rifMatches.forEach(function(m){
-        var nr=normRif(m);
-        if(rifMap[nr])found[rifMap[nr].id]=rifMap[nr];
-      });
-
-      var lines=text.split(/\n+/).map(normTxt).filter(function(l){return l.length>=8});
-      clients.forEach(function(c){
-        if(found[c.id])return;
-        var cn=normTxt(c.name);
-        if(cn.length<8)return;
-        for(var i=0;i<lines.length;i++){
-          if(lines[i].indexOf(cn)!==-1){found[c.id]=c;break}
-        }
+      var found={},unmatched=[];
+      items.forEach(function(it){
+        var nr=normRif(it.rif);
+        var c=(nr&&rifMap[nr])?rifMap[nr]:matchByName(it.nombre,clients);
+        if(c)found[c.id]=c;
+        else if(it.nombre||it.rif)unmatched.push((it.nombre||'')+' '+(it.rif||''));
       });
 
       var list=Object.values(found);
       if(!list.length){
-        st.textContent='No se reconocieron clientes. Prueba con mejor luz o revisa "Ver texto leído".';
+        st.textContent='La IA leyó '+items.length+' registros pero ninguno coincidió en tu base. Revisa "Ver detalle leído por IA".';
         return;
       }
-      st.textContent='Se detectaron '+list.length+' cliente(s). Confirma cuáles agregar:';
-      resEl.innerHTML=list.map(function(c){
+      st.textContent='Se reconocieron '+list.length+' cliente(s) de la guía:';
+      var html=list.map(function(c){
         return '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #eee;font-size:13px">'
           +'<input type="checkbox" class="scanChk" value="'+c.id+'" checked>'
           +'<span><b>'+c.name+'</b> <small style="color:#6b7280">'+(c.rif||'')+'</small></span>'
           +'</label>';
       }).join('');
+      if(unmatched.length){
+        html+='<div style="margin-top:8px;font-size:12px;color:#991b1b"><b>No encontrados en la base ('+unmatched.length+'):</b><br>'+unmatched.join('<br>')+'</div>';
+      }
+      resEl.innerHTML=html;
       actEl.style.display='flex';
     }catch(err){
-      st.textContent='Error leyendo la imagen: '+(err&&err.message?err.message:err);
+      st.textContent='Error: '+(err&&err.message?err.message:err);
     }
   };
 
@@ -493,4 +528,4 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
     modal.style.display='none';
   };
 })();
-</script>/body></html>
+</script>
