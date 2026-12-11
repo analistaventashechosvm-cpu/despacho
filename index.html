@@ -672,9 +672,9 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
     loadLocations();
   }
 
-  function toggleFloatingBtns(loggedIn){
+  function toggleFloatingBtns(loggedIn,isAdmin){
     var disp=loggedIn?'inline-flex':'none';
-    ['planFab','scanGuideBtn','choferLocBtn'].forEach(function(id){
+    ['planFab','scanGuideBtn'].forEach(function(id){
       var b=document.getElementById(id);
       if(!b)return;
       b.style.display=disp;
@@ -686,6 +686,8 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
         b.style.boxShadow='0 2px 8px rgba(0,0,0,.22)';
       }
     });
+    var lb=document.getElementById('choferLocBtn');
+    if(lb)lb.style.display=(loggedIn&&isAdmin)?'inline-flex':'none';
   }
 
   async function syncAuthButtons(){
@@ -693,16 +695,19 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
       if(typeof sb==='undefined'||!sb.auth)return;
       var s=await sb.auth.getSession();
       var ok=!!(s&&s.data&&s.data.session);
-      toggleFloatingBtns(ok);
-      if(ok)sendMyLocation();
+      if(!ok){toggleFloatingBtns(false,false);return;}
+      if(typeof _ensurePlanUser==='function')await _ensurePlanUser();
+      var u=(typeof _planUser!=='undefined'&&_planUser)?_planUser:{};
+      var isAdmin=(u.rol==='admin'||u.rol==='administrador'||u.usuario==='analista');
+      toggleFloatingBtns(true,isAdmin);
+      sendMyLocation();
     }catch(e){}
   }
 
   if(typeof sb!=='undefined'&&sb.auth&&sb.auth.onAuthStateChange){
     sb.auth.onAuthStateChange(function(ev,session){
-      var ok=!!session;
-      toggleFloatingBtns(ok);
-      if(ok)setTimeout(sendMyLocation,1500);
+      if(!session){toggleFloatingBtns(false,false);return;}
+      setTimeout(syncAuthButtons,600);
     });
   }
 
