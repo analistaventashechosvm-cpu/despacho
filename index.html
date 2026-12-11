@@ -371,27 +371,45 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
     +'<h3 style="margin:0;font-size:17px">Escanear Guía de Carga (IA)</h3>'
     +'<button id="scanClose" style="border:none;background:#e5e7eb;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700">✕</button>'
     +'</div>'
-    +'<input id="scanInput" type="file" accept="image/*" capture="environment" style="width:100%;margin-bottom:10px">'
-    +'<div id="scanStatus" style="font-size:13px;color:#374151;margin-bottom:10px">Toma una foto de la guía impresa o súbela desde tu galería.</div>'
-    +'<div id="scanResults" style="max-height:280px;overflow:auto;margin-bottom:12px"></div>'
-    +'<div id="scanActions" style="display:none;gap:8px;justify-content:flex-end">'
+    +'<div style="display:flex;gap:8px;margin-bottom:10px">'
+    +'<label style="flex:1;text-align:center;background:#0f766e;color:#fff;border-radius:8px;padding:10px 12px;font-weight:700;font-size:13px;cursor:pointer">'
+    +'📷 Tomar foto<input id="scanCamInput" type="file" accept="image/*" capture="environment" style="display:none">'
+    +'</label>'
+    +'<label style="flex:1;text-align:center;background:#1d4ed8;color:#fff;border-radius:8px;padding:10px 12px;font-weight:700;font-size:13px;cursor:pointer">'
+    +'🖼️ Subir fotos<input id="scanGalInput" type="file" accept="image/*" multiple style="display:none">'
+    +'</label>'
+    +'</div>'
+    +'<div id="scanStatus" style="font-size:13px;color:#374151;margin-bottom:10px">Puedes tomar 1, 2 o más fotos seguidas si la guía es larga.</div>'
+    +'<div id="scanResults" style="max-height:260px;overflow:auto;margin-bottom:12px"></div>'
+    +'<div id="scanActions" style="display:none;gap:8px;flex-direction:column">'
     +'<button id="scanAddBtn" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer;width:100%">Agregar seleccionados a Mi Plan</button>'
+    +'<button id="scanClearBtn" style="background:#f3f4f6;color:#374151;border:none;border-radius:8px;padding:8px 12px;font-weight:600;cursor:pointer;width:100%;font-size:12px">Limpiar lista y empezar de nuevo</button>'
     +'</div>'
     +'<details id="scanRawWrap" style="display:none;margin-top:10px;font-size:12px;color:#6b7280"><summary style="cursor:pointer">Ver detalle leído por IA</summary><pre id="scanRaw" style="white-space:pre-wrap;background:#f3f4f6;padding:8px;border-radius:6px;max-height:140px;overflow:auto"></pre></details>'
     +'</div>';
   document.body.appendChild(modal);
 
+  var accFound={},accUnmatched=[],accRaw=[],photoCount=0;
+
   document.getElementById('scanClose').onclick=function(){modal.style.display='none'};
   modal.onclick=function(e){if(e.target===modal)modal.style.display='none'};
 
-  function openScanModal(){
-    modal.style.display='flex';
-    document.getElementById('scanInput').value='';
+  function resetScan(){
+    accFound={};accUnmatched=[];accRaw=[];photoCount=0;
+    document.getElementById('scanCamInput').value='';
+    document.getElementById('scanGalInput').value='';
     document.getElementById('scanResults').innerHTML='';
     document.getElementById('scanActions').style.display='none';
     document.getElementById('scanRawWrap').style.display='none';
-    document.getElementById('scanStatus').textContent='Toma una foto de la guía impresa o súbela desde tu galería.';
+    document.getElementById('scanStatus').textContent='Puedes tomar 1, 2 o más fotos seguidas si la guía es larga.';
   }
+
+  function openScanModal(){
+    modal.style.display='flex';
+    resetScan();
+  }
+
+  document.getElementById('scanClearBtn').onclick=resetScan;
 
   function compressImage(file){
     return new Promise(function(resolve,reject){
@@ -401,12 +419,15 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
         var img=new Image();
         img.onerror=reject;
         img.onload=function(){
-          var maxW=1600,w=img.width,h=img.height;
-          if(w>maxW){h=Math.round(h*(maxW/w));w=maxW}
+          var maxSide=2000,w=img.width,h=img.height;
+          if(Math.max(w,h)>maxSide){
+            var ratio=maxSide/Math.max(w,h);
+            w=Math.round(w*ratio);h=Math.round(h*ratio);
+          }
           var cv=document.createElement('canvas');
           cv.width=w;cv.height=h;
           cv.getContext('2d').drawImage(img,0,0,w,h);
-          var dataUrl=cv.toDataURL('image/jpeg',0.82);
+          var dataUrl=cv.toDataURL('image/jpeg',0.90);
           resolve(dataUrl.split(',')[1]);
         };
         img.src=ev.target.result;
@@ -445,75 +466,91 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
     return best;
   }
 
-  document.getElementById('scanInput').onchange=async function(e){
-    var file=e.target.files&&e.target.files[0];
-    if(!file)return;
+  function renderScanResults(){
     var st=document.getElementById('scanStatus');
     var resEl=document.getElementById('scanResults');
     var actEl=document.getElementById('scanActions');
-    resEl.innerHTML='';actEl.style.display='none';
-    st.textContent='Procesando foto con IA...';
-    try{
-      var b64=await compressImage(file);
-      var resp=await sb.functions.invoke('leer-guia',{
-        body:{imageBase64:b64,mimeType:'image/jpeg'}
-      });
-      if(resp.error){
-        st.textContent='Error de función: '+(resp.error.message||resp.error);
-        return;
-      }
-      var data=resp.data||{};
-      if(data.error){
-        st.textContent='Error IA: '+data.error;
-        return;
-      }
-      var items=Array.isArray(data.items)?data.items:[];
-      document.getElementById('scanRaw').textContent=JSON.stringify(items,null,2);
-      document.getElementById('scanRawWrap').style.display='block';
-
-      var clients=getClients();
-      var idMap={},rifMap={};
-      clients.forEach(function(c){
-        if(c.id!==undefined&&c.id!==null)idMap[String(c.id).trim()]=c;
-        var nr=normRif(c.rif);
-        if(nr.length>=7)rifMap[nr]=c;
-      });
-
-      var found={},unmatched=[];
-      items.forEach(function(it){
-        var cleanId=String(it.id||'').replace(/[^0-9]/g,'').replace(/^0+/,'');
-        var nr=normRif(it.rif);
-        var c=(cleanId&&idMap[cleanId])?idMap[cleanId]:((nr&&rifMap[nr])?rifMap[nr]:matchByName(it.nombre,clients));
-        if(c)found[c.id]=c;
-        else if(it.id||it.nombre||it.rif)unmatched.push((it.id?'#'+it.id+' ':'')+(it.nombre||'')+' '+(it.rif||''));
-      });
-
-      var list=Object.values(found);
-      if(!list.length){
-        st.textContent='La IA leyó '+items.length+' registros pero ninguno coincidió en tu base. Revisa "Ver detalle leído por IA".';
-        return;
-      }
-      st.textContent='Se reconocieron '+list.length+' cliente(s) de la guía:';
-      var html=list.map(function(c){
-        return '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #eee;font-size:13px">'
-          +'<input type="checkbox" class="scanChk" value="'+c.id+'" checked>'
-          +'<span><b style="color:#0f766e">#'+c.id+'</b> <b>'+c.name+'</b> <small style="color:#6b7280">'+(c.rif||'')+'</small></span>'
-          +'</label>';
-      }).join('');
-      if(unmatched.length){
-        html+='<div style="margin-top:8px;font-size:12px;color:#991b1b"><b>No encontrados en la base ('+unmatched.length+'):</b><br>'+unmatched.join('<br>')+'</div>';
-      }
-      resEl.innerHTML=html;
-      actEl.style.display='flex';
-    }catch(err){
-      st.textContent='Error: '+(err&&err.message?err.message:err);
+    var list=Object.values(accFound);
+    document.getElementById('scanRaw').textContent=JSON.stringify(accRaw,null,2);
+    document.getElementById('scanRawWrap').style.display='block';
+    if(!list.length){
+      st.textContent=photoCount+' foto(s) procesadas, pero no se reconocieron clientes. Intenta acercar más la cámara.';
+      resEl.innerHTML='';
+      actEl.style.display='none';
+      return;
     }
-  };
+    st.textContent=photoCount+' foto(s) escaneadas — '+list.length+' cliente(s) acumulados. Puedes tomar otra foto o agregarlos a Mi Plan:';
+    var html=list.map(function(c){
+      return '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #eee;font-size:13px">'
+        +'<input type="checkbox" class="scanChk" value="'+c.id+'" checked>'
+        +'<span><b style="color:#0f766e">#'+c.id+'</b> <b>'+c.name+'</b> <small style="color:#6b7280">'+(c.rif||'')+'</small></span>'
+        +'</label>';
+    }).join('');
+    if(accUnmatched.length){
+      html+='<div style="margin-top:8px;font-size:12px;color:#991b1b"><b>No encontrados en la base ('+accUnmatched.length+'):</b><br>'+accUnmatched.join('<br>')+'</div>';
+    }
+    resEl.innerHTML=html;
+    actEl.style.display='flex';
+  }
+
+  async function processFiles(fileList){
+    var files=Array.prototype.slice.call(fileList||[]);
+    if(!files.length)return;
+    var st=document.getElementById('scanStatus');
+    var clients=getClients();
+    var idMap={},rifMap={};
+    clients.forEach(function(c){
+      if(c.id!==undefined&&c.id!==null)idMap[String(c.id).trim()]=c;
+      var nr=normRif(c.rif);
+      if(nr.length>=7)rifMap[nr]=c;
+    });
+
+    for(var i=0;i<files.length;i++){
+      st.textContent='Procesando foto '+(photoCount+1)+' con IA...';
+      try{
+        var b64=await compressImage(files[i]);
+        var resp=await sb.functions.invoke('leer-guia',{
+          body:{imageBase64:b64,mimeType:'image/jpeg'}
+        });
+        if(resp.error){
+          st.textContent='Error de función: '+(resp.error.message||resp.error);
+          return;
+        }
+        var data=resp.data||{};
+        if(data.error){
+          st.textContent='Error IA: '+data.error;
+          return;
+        }
+        photoCount++;
+        var items=Array.isArray(data.items)?data.items:[];
+        accRaw=accRaw.concat(items);
+        items.forEach(function(it){
+          var cleanId=String(it.id||'').replace(/[^0-9]/g,'').replace(/^0+/,'');
+          var nr=normRif(it.rif);
+          var c=(cleanId&&idMap[cleanId])?idMap[cleanId]:((nr&&rifMap[nr])?rifMap[nr]:matchByName(it.nombre,clients));
+          if(c)accFound[c.id]=c;
+          else if(it.id||it.nombre||it.rif){
+            var txt=(it.id?'#'+it.id+' ':'')+(it.nombre||'')+' '+(it.rif||'');
+            if(accUnmatched.indexOf(txt)===-1)accUnmatched.push(txt);
+          }
+        });
+      }catch(err){
+        st.textContent='Error: '+(err&&err.message?err.message:err);
+        return;
+      }
+    }
+    document.getElementById('scanCamInput').value='';
+    document.getElementById('scanGalInput').value='';
+    renderScanResults();
+  }
+
+  document.getElementById('scanCamInput').onchange=function(e){processFiles(e.target.files)};
+  document.getElementById('scanGalInput').onchange=function(e){processFiles(e.target.files)};
 
   document.getElementById('scanAddBtn').onclick=async function(){
     var chks=document.querySelectorAll('.scanChk:checked');
     var added=0;
-        if(typeof _planItems!=='undefined'){
+    if(typeof _planItems!=='undefined'){
       _planItems=_planItems.filter(function(x){return x&&typeof x==='object'&&x.id!==undefined});
     }
     chks.forEach(function(ch){
