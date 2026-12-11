@@ -53,45 +53,65 @@ function _saveLocalPlan(){
   try{localStorage.setItem(_planKey(),JSON.stringify(_planItems))}catch(e){}
 }
 
+async function _ensurePlanUser(){
+  if(_planUser)return _planUser;
+  try{
+    var u=await sb.auth.getUser();
+    if(!u.data||!u.data.user)return null;
+    var uid=u.data.user.id;
+    var pf=await sb.from('perfiles').select('id,usuario,nombre,rol').eq('id',uid).maybeSingle();
+    _planUser=pf.data||{id:uid,usuario:u.data.user.email,nombre:u.data.user.email,rol:'despachador'};
+    var isAdmin=(_planUser.rol==='admin'||_planUser.rol==='administrador'||_planUser.usuario==='analista');
+    var tb=document.getElementById('planAdminTab');
+    if(tb)tb.style.display=isAdmin?'inline-block':'none';
+    return _planUser;
+  }catch(e){return null}
+}
+
 async function _syncPlan(){
+  await _ensurePlanUser();
   _saveLocalPlan();
   _updatePlanFab();
   if(!_planUser)return;
   try{
-    await sb.from('planes_ruta').upsert({
+    var res=await sb.from('planes_ruta').upsert({
       user_id:_planUser.id,
       usuario:_planUser.usuario,
       nombre:_planUser.nombre,
       items:_planItems,
       updated_at:new Date().toISOString()
     },{onConflict:'user_id'});
+    if(res.error)toast('Error guardando plan: '+res.error.message);
   }catch(e){}
 }
 
 async function initPlan(){
   _injectPlanUI();
+  _planUser=null;
+  _planItems=[];
+  var usr=await _ensurePlanUser();
+  if(!usr){_updatePlanFab();return}
   try{
-    var u=await sb.auth.getUser();
-    if(!u.data||!u.data.user)return;
-    var uid=u.data.user.id;
-    var pf=await sb.from('perfiles').select('id,usuario,nombre,rol').eq('id',uid).maybeSingle();
-    _planUser=pf.data||{id:uid,usuario:u.data.user.email,nombre:u.data.user.email,rol:'despachador'};
     var local=[];
     try{local=JSON.parse(localStorage.getItem(_planKey())||'[]')}catch(e){}
-    var r=await sb.from('planes_ruta').select('items').eq('user_id',uid).maybeSingle();
-    if(r.data&&Array.isArray(r.data.items)&&r.data.items.length){
+    var r=await sb.from('planes_ruta').select('items').eq('user_id',usr.id).maybeSingle();
+    if(r.data&&Array.isArray(r.data.items)){
       _planItems=r.data.items;
       _saveLocalPlan();
     }else if(local.length){
       _planItems=local;
-      _syncPlan();
+      await _syncPlan();
     }
-    var isAdmin=(_planUser.rol==='admin'||_planUser.rol==='administrador'||_planUser.usuario==='analista');
-    var tb=document.getElementById('planAdminTab');
-    if(tb)tb.style.display=isAdmin?'inline-block':'none';
     _updatePlanFab();
     render();
   }catch(e){}
+}
+
+if(typeof sb!=='undefined'&&sb.auth&&sb.auth.onAuthStateChange){
+  sb.auth.onAuthStateChange(function(ev){
+    if(ev==='SIGNED_IN'||ev==='TOKEN_REFRESHED')setTimeout(initPlan,500);
+    if(ev==='SIGNED_OUT'){_planUser=null;_planItems=[];_updatePlanFab()}
+  });
 }
 
 function togglePlan(id){
