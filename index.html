@@ -571,3 +571,108 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
   };
 })();
 </script>
+
+<script>
+(function(){
+  if(document.getElementById('choferLocBtn'))return;
+
+  var btn=document.createElement('button');
+  btn.id='choferLocBtn';
+  btn.textContent='📍 Choferes';
+  btn.style.cssText='position:fixed;bottom:108px;left:16px;z-index:9998;background:#1d4ed8;color:#fff;border:none;border-radius:999px;padding:10px 16px;font-weight:700;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.25);cursor:pointer';
+  btn.onclick=openLocModal;
+  document.body.appendChild(btn);
+
+  var modal=document.createElement('div');
+  modal.id='choferLocModal';
+  modal.style.cssText='display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:16px';
+  modal.innerHTML='<div style="background:#fff;border-radius:12px;max-width:500px;width:100%;max-height:86vh;overflow:auto;padding:18px;font-family:sans-serif">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
+    +'<h3 style="margin:0;font-size:17px">📍 Ubicación de Choferes</h3>'
+    +'<div style="display:flex;gap:6px">'
+    +'<button id="locRefreshBtn" style="border:none;background:#e0f2fe;color:#0369a1;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700;font-size:12px">🔄 Actualizar</button>'
+    +'<button id="locCloseBtn" style="border:none;background:#e5e7eb;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700">✕</button>'
+    +'</div></div>'
+    +'<div id="locList" style="font-size:13px;color:#374151">Cargando ubicaciones...</div>'
+    +'</div>';
+  document.body.appendChild(modal);
+
+  document.getElementById('locCloseBtn').onclick=function(){modal.style.display='none'};
+  modal.onclick=function(e){if(e.target===modal)modal.style.display='none'};
+  document.getElementById('locRefreshBtn').onclick=loadLocations;
+
+  function fmtHace(iso){
+    var diffMin=Math.max(0,Math.floor((Date.now()-new Date(iso).getTime())/60000));
+    if(diffMin<1)return{txt:'Hace menos de 1 min',color:'#16a34a'};
+    if(diffMin<15)return{txt:'Hace '+diffMin+' min',color:'#16a34a'};
+    if(diffMin<60)return{txt:'Hace '+diffMin+' min',color:'#d97706'};
+    var hrs=Math.floor(diffMin/60);
+    var rem=diffMin%60;
+    return{txt:'Hace '+hrs+' h'+(rem?' '+rem+' min':''),color:'#6b7280'};
+  }
+
+  function fmtHora(iso){
+    try{
+      return new Date(iso).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:true});
+    }catch(e){return iso}
+  }
+
+  async function sendMyLocation(){
+    if(!navigator.geolocation)return;
+    try{
+      if(typeof _ensurePlanUser==='function')await _ensurePlanUser();
+      if(typeof _planUser==='undefined'||!_planUser||!_planUser.id)return;
+      navigator.geolocation.getCurrentPosition(async function(pos){
+        try{
+          await sb.from('ubicaciones_choferes').upsert({
+            user_id:_planUser.id,
+            usuario:_planUser.usuario||'',
+            nombre:_planUser.nombre||_planUser.usuario||'Chofer',
+            lat:pos.coords.latitude,
+            lng:pos.coords.longitude,
+            updated_at:new Date().toISOString()
+          },{onConflict:'user_id'});
+        }catch(e){}
+      },function(){},{enableHighAccuracy:true,timeout:12000,maximumAge:30000});
+    }catch(e){}
+  }
+
+  async function loadLocations(){
+    var el=document.getElementById('locList');
+    el.textContent='Cargando ubicaciones...';
+    try{
+      var r=await sb.from('ubicaciones_choferes').select('*').order('updated_at',{ascending:false});
+      if(r.error){el.textContent='Error: '+r.error.message;return;}
+      var rows=r.data||[];
+      if(!rows.length){
+        el.innerHTML='<div style="padding:12px;color:#6b7280">Todavía no hay ubicaciones registradas. Cuando un chofer abra la app y acepte el GPS, aparecerá aquí.</div>';
+        return;
+      }
+      el.innerHTML=rows.map(function(row){
+        var h=fmtHace(row.updated_at);
+        var hora=fmtHora(row.updated_at);
+        var mapsUrl='https://www.google.com/maps?q='+encodeURIComponent(row.lat+','+row.lng);
+        return '<div style="border:1px solid #e5e7eb;border-radius:10px;padding:12px;margin-bottom:10px;background:#f9fafb">'
+          +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'
+          +'<b style="font-size:15px;color:#111827">'+(row.nombre||row.usuario||'Chofer')+'</b>'
+          +'<span style="font-size:12px;font-weight:700;color:'+h.color+'">● '+h.txt+'</span>'
+          +'</div>'
+          +'<div style="font-size:12px;color:#4b5563;margin-bottom:10px">Hora: <b>'+hora+'</b></div>'
+          +'<a href="'+mapsUrl+'" target="_blank" rel="noopener" style="display:block;text-align:center;background:#0f766e;color:#fff;text-decoration:none;border-radius:8px;padding:9px 12px;font-weight:700;font-size:13px">🗺️ Ver ubicación en Google Maps</a>'
+          +'</div>';
+      }).join('');
+    }catch(e){
+      el.textContent='Error cargando ubicaciones.';
+    }
+  }
+
+  function openLocModal(){
+    modal.style.display='flex';
+    sendMyLocation();
+    loadLocations();
+  }
+
+  setTimeout(sendMyLocation,3000);
+  setInterval(sendMyLocation,45000);
+})();
+</script>
