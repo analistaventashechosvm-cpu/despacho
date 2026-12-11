@@ -716,3 +716,92 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
   setInterval(sendMyLocation,45000);
 })();
 </script>
+
+
+<script>
+(function(){
+  function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
+  function makeSearchable(selectId,placeholder){
+    var sel=document.getElementById(selectId);
+    if(!sel||sel.dataset.searchableDone)return;
+    sel.dataset.searchableDone='1';
+    sel.style.display='none';
+
+    var wrap=document.createElement('div');
+    wrap.style.cssText='position:relative;display:inline-flex;align-items:center;min-width:150px;flex:1';
+
+    var inp=document.createElement('input');
+    inp.type='text';
+    inp.placeholder=placeholder;
+    inp.autocomplete='off';
+    inp.style.cssText='width:100%;padding:7px 26px 7px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:13px;background:#fff;box-sizing:border-box';
+
+    var clr=document.createElement('button');
+    clr.type='button';
+    clr.textContent='✕';
+    clr.title='Limpiar filtro';
+    clr.style.cssText='display:none;position:absolute;right:6px;border:none;background:transparent;color:#6b7280;font-weight:700;cursor:pointer;font-size:12px;padding:2px 4px';
+
+    var list=document.createElement('div');
+    list.style.cssText='display:none;position:absolute;top:100%;left:0;right:0;margin-top:4px;background:#fff;border:1px solid #d1d5db;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15);max-height:220px;overflow:auto;z-index:9999';
+
+    wrap.appendChild(inp);
+    wrap.appendChild(clr);
+    wrap.appendChild(list);
+    sel.parentNode.insertBefore(wrap,sel.nextSibling);
+
+    function renderList(filterText){
+      var q=norm(filterText);
+      var opts=Array.prototype.slice.call(sel.options);
+      var matches=opts.filter(function(o){return !q||norm(o.textContent).indexOf(q)!==-1});
+      if(!matches.length){
+        list.innerHTML='<div style="padding:8px 10px;font-size:12px;color:#6b7280">Sin resultados</div>';
+        return;
+      }
+      list.innerHTML='';
+      matches.forEach(function(o){
+        var item=document.createElement('div');
+        item.textContent=o.textContent;
+        item.style.cssText='padding:7px 10px;font-size:13px;cursor:pointer;border-bottom:1px solid #f3f4f6;'+(o.value===sel.value?'background:#e0f2fe;font-weight:700':'');
+        item.onmousedown=function(e){
+          e.preventDefault();
+          sel.value=o.value;
+          inp.value=o.value?o.textContent:'';
+          clr.style.display=o.value?'block':'none';
+          list.style.display='none';
+          if(typeof applyFilters==='function')applyFilters();
+          else sel.dispatchEvent(new Event('change'));
+        };
+        list.appendChild(item);
+      });
+    }
+
+    inp.onfocus=function(){renderList(inp.value);list.style.display='block'};
+    inp.oninput=function(){
+      clr.style.display=inp.value?'block':'none';
+      renderList(inp.value);
+      list.style.display='block';
+      if(!inp.value&&sel.value){
+        sel.value='';
+        if(typeof applyFilters==='function')applyFilters();
+      }
+    };
+    inp.onblur=function(){setTimeout(function(){list.style.display='none'},150)};
+    clr.onclick=function(){
+      inp.value='';
+      sel.value='';
+      clr.style.display='none';
+      list.style.display='none';
+      if(typeof applyFilters==='function')applyFilters();
+    };
+  }
+
+  function initAll(){
+    makeSearchable('ruta','🔍 Buscar ruta...');
+    makeSearchable('ciudad','🔍 Buscar ciudad...');
+    makeSearchable('gps','🔍 GPS: Todos...');
+  }
+  setTimeout(initAll,300);
+  setTimeout(initAll,1200);
+})();
+</script>
