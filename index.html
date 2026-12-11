@@ -472,18 +472,20 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
       document.getElementById('scanRawWrap').style.display='block';
 
       var clients=getClients();
-      var rifMap={};
+      var idMap={},rifMap={};
       clients.forEach(function(c){
+        if(c.id!==undefined&&c.id!==null)idMap[String(c.id).trim()]=c;
         var nr=normRif(c.rif);
         if(nr.length>=7)rifMap[nr]=c;
       });
 
       var found={},unmatched=[];
       items.forEach(function(it){
+        var cleanId=String(it.id||'').replace(/[^0-9]/g,'').replace(/^0+/,'');
         var nr=normRif(it.rif);
-        var c=(nr&&rifMap[nr])?rifMap[nr]:matchByName(it.nombre,clients);
+        var c=(cleanId&&idMap[cleanId])?idMap[cleanId]:((nr&&rifMap[nr])?rifMap[nr]:matchByName(it.nombre,clients));
         if(c)found[c.id]=c;
-        else if(it.nombre||it.rif)unmatched.push((it.nombre||'')+' '+(it.rif||''));
+        else if(it.id||it.nombre||it.rif)unmatched.push((it.id?'#'+it.id+' ':'')+(it.nombre||'')+' '+(it.rif||''));
       });
 
       var list=Object.values(found);
@@ -495,7 +497,7 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
       var html=list.map(function(c){
         return '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #eee;font-size:13px">'
           +'<input type="checkbox" class="scanChk" value="'+c.id+'" checked>'
-          +'<span><b>'+c.name+'</b> <small style="color:#6b7280">'+(c.rif||'')+'</small></span>'
+          +'<span><b style="color:#0f766e">#'+c.id+'</b> <b>'+c.name+'</b> <small style="color:#6b7280">'+(c.rif||'')+'</small></span>'
           +'</label>';
       }).join('');
       if(unmatched.length){
