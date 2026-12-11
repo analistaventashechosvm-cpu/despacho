@@ -351,4 +351,146 @@ function _injectPlanUI(){
   document.body.appendChild(m);
 }
 
-setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=document.getElementById(id);if(el){el.readOnly=false;el.removeAttribute('readonly');el.placeholder=id==='newLat'?'Ej: 10.4806':'Ej: -66.9036'}});</script></body></html>
+setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=document.getElementById(id);if(el){el.readOnly=false;el.removeAttribute('readonly');el.placeholder=id==='newLat'?'Ej: 10.4806':'Ej: -66.9036'}});</script><<script>
+(function(){
+  if(document.getElementById('scanGuideBtn'))return;
+  var btn=document.createElement('button');
+  btn.id='scanGuideBtn';
+  btn.textContent='Escanear Guía';
+  btn.style.cssText='position:fixed;bottom:64px;left:16px;z-index:9998;background:#0f766e;color:#fff;border:none;border-radius:999px;padding:10px 16px;font-weight:700;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.25);cursor:pointer';
+  btn.onclick=openScanModal;
+  document.body.appendChild(btn);
+
+  var modal=document.createElement('div');
+  modal.id='scanModal';
+  modal.style.cssText='display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:16px';
+  modal.innerHTML='<div style="background:#fff;border-radius:12px;max-width:520px;width:100%;max-height:88vh;overflow:auto;padding:18px;font-family:sans-serif">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
+    +'<h3 style="margin:0;font-size:17px">Escanear Guía de Carga</h3>'
+    +'<button id="scanClose" style="border:none;background:#e5e7eb;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700">✕</button>'
+    +'</div>'
+    +'<input id="scanInput" type="file" accept="image/*" capture="environment" style="width:100%;margin-bottom:10px">'
+    +'<div id="scanStatus" style="font-size:13px;color:#374151;margin-bottom:10px">Toma una foto nítida y con buena luz de la guía impresa.</div>'
+    +'<div id="scanResults" style="max-height:260px;overflow:auto;margin-bottom:12px"></div>'
+    +'<div id="scanActions" style="display:none;gap:8px;justify-content:flex-end">'
+    +'<button id="scanAddBtn" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer;width:100%">Agregar seleccionados a Mi Plan</button>'
+    +'</div>'
+    +'<details id="scanRawWrap" style="display:none;margin-top:10px;font-size:12px;color:#6b7280"><summary style="cursor:pointer">Ver texto leído</summary><pre id="scanRaw" style="white-space:pre-wrap;background:#f3f4f6;padding:8px;border-radius:6px;max-height:140px;overflow:auto"></pre></details>'
+    +'</div>';
+  document.body.appendChild(modal);
+
+  document.getElementById('scanClose').onclick=function(){modal.style.display='none'};
+  modal.onclick=function(e){if(e.target===modal)modal.style.display='none'};
+
+  function openScanModal(){
+    modal.style.display='flex';
+    document.getElementById('scanInput').value='';
+    document.getElementById('scanResults').innerHTML='';
+    document.getElementById('scanActions').style.display='none';
+    document.getElementById('scanRawWrap').style.display='none';
+    document.getElementById('scanStatus').textContent='Toma una foto nítida y con buena luz de la guía impresa.';
+  }
+
+  function loadTesseract(){
+    return new Promise(function(res,rej){
+      if(window.Tesseract)return res(window.Tesseract);
+      var s=document.createElement('script');
+      s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      s.onload=function(){res(window.Tesseract)};
+      s.onerror=rej;
+      document.head.appendChild(s);
+    });
+  }
+
+  function normRif(s){return String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'')}
+  function normTxt(s){return String(s||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9 ]/g,' ').replace(/\s+/g,' ').trim()}
+  function getClients(){
+    if(typeof DATA!=='undefined'&&Array.isArray(DATA))return DATA;
+    if(typeof CLIENTS!=='undefined'&&Array.isArray(CLIENTS))return CLIENTS;
+    return [];
+  }
+
+  document.getElementById('scanInput').onchange=async function(e){
+    var file=e.target.files&&e.target.files[0];
+    if(!file)return;
+    var st=document.getElementById('scanStatus');
+    var resEl=document.getElementById('scanResults');
+    var actEl=document.getElementById('scanActions');
+    resEl.innerHTML='';actEl.style.display='none';
+    st.textContent='Cargando motor de lectura (primera vez tarda unos segundos)...';
+    try{
+      var T=await loadTesseract();
+      var out=await T.recognize(file,'spa',{
+        logger:function(m){
+          if(m.status==='recognizing text'){
+            st.textContent='Leyendo guía... '+Math.round((m.progress||0)*100)+'%';
+          }
+        }
+      });
+      var text=(out&&out.data&&out.data.text)||'';
+      document.getElementById('scanRaw').textContent=text;
+      document.getElementById('scanRawWrap').style.display='block';
+
+      var clients=getClients();
+      var rifMap={};
+      clients.forEach(function(c){
+        var nr=normRif(c.rif);
+        if(nr.length>=7)rifMap[nr]=c;
+      });
+
+      var found={};
+      var rifMatches=text.toUpperCase().match(/[JVEGP]\s*[-.]?\s*\d{6,10}\s*[-.]?\s*\d?/g)||[];
+      rifMatches.forEach(function(m){
+        var nr=normRif(m);
+        if(rifMap[nr])found[rifMap[nr].id]=rifMap[nr];
+      });
+
+      var lines=text.split(/\n+/).map(normTxt).filter(function(l){return l.length>=8});
+      clients.forEach(function(c){
+        if(found[c.id])return;
+        var cn=normTxt(c.name);
+        if(cn.length<8)return;
+        for(var i=0;i<lines.length;i++){
+          if(lines[i].indexOf(cn)!==-1){found[c.id]=c;break}
+        }
+      });
+
+      var list=Object.values(found);
+      if(!list.length){
+        st.textContent='No se reconocieron clientes. Prueba con mejor luz o revisa "Ver texto leído".';
+        return;
+      }
+      st.textContent='Se detectaron '+list.length+' cliente(s). Confirma cuáles agregar:';
+      resEl.innerHTML=list.map(function(c){
+        return '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #eee;font-size:13px">'
+          +'<input type="checkbox" class="scanChk" value="'+c.id+'" checked>'
+          +'<span><b>'+c.name+'</b> <small style="color:#6b7280">'+(c.rif||'')+'</small></span>'
+          +'</label>';
+      }).join('');
+      actEl.style.display='flex';
+    }catch(err){
+      st.textContent='Error leyendo la imagen: '+(err&&err.message?err.message:err);
+    }
+  };
+
+  document.getElementById('scanAddBtn').onclick=async function(){
+    var chks=document.querySelectorAll('.scanChk:checked');
+    var added=0;
+    chks.forEach(function(ch){
+      var id=parseInt(ch.value,10);
+      if(typeof _planItems!=='undefined'&&_planItems.indexOf(id)===-1){
+        _planItems.push(id);
+        added++;
+      }
+    });
+    if(added>0){
+      if(typeof _saveLocalPlan==='function')_saveLocalPlan();
+      if(typeof _syncPlan==='function')await _syncPlan();
+      if(typeof _updatePlanFab==='function')_updatePlanFab();
+      if(typeof render==='function')render();
+      if(typeof toast==='function')toast(added+' cliente(s) agregados a Mi Plan');
+    }
+    modal.style.display='none';
+  };
+})();
+</script>/body></html>
