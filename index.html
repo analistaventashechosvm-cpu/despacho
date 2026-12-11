@@ -511,10 +511,13 @@ setTimeout(initPlan,1500);['newLat','newLng'].forEach(function(id){var el=docume
   document.getElementById('scanAddBtn').onclick=async function(){
     var chks=document.querySelectorAll('.scanChk:checked');
     var added=0;
-        chks.forEach(function(ch){
+        if(typeof _planItems!=='undefined'){
+      _planItems=_planItems.filter(function(x){return x&&typeof x==='object'&&x.id!==undefined});
+    }
+    chks.forEach(function(ch){
       var id=parseInt(ch.value,10);
-      if(typeof _planItems!=='undefined'&&_planItems.indexOf(id)===-1){
-        _planItems.push(id);
+      if(typeof _planItems!=='undefined'&&!_planItems.some(function(x){return x.id===id})){
+        _planItems.push({id:id,entregado:false});
         added++;
       }
     });
